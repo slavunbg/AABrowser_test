@@ -1,0 +1,98 @@
+name: Build & Release Android Auto APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calculate next version
+        id: version
+        shell: bash
+        run: |
+          git fetch --tags --force
+          LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_MAJOR=3
+            NEXT_MINOR=6
+          else
+            CLEAN="${LATEST_TAG#v}"
+            CLEAN="${CLEAN%%-*}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN"
+            MAJOR=${MAJOR:-3}
+            MINOR=${MINOR:-0}
+            if ! [[ "$MAJOR" =~ ^[0-9]+$ ]]; then MAJOR=3; fi
+            if ! [[ "$MINOR" =~ ^[0-9]+$ ]]; then MINOR=0; fi
+            NEXT_MAJOR=$((10#$MAJOR))
+            NEXT_MINOR=$((10#$MINOR + 1))
+          fi
+
+          NEXT_VERSION="${NEXT_MAJOR}.${NEXT_MINOR}"
+          NEXT_TAG="v${NEXT_VERSION}"
+
+          # Ensure tag is strictly unique even if an older format tag collides
+          while git rev-parse "$NEXT_TAG" >/dev/null 2>&1; do
+            NEXT_MINOR=$((NEXT_MINOR + 1))
+            NEXT_VERSION="${NEXT_MAJOR}.${NEXT_MINOR}"
+            NEXT_TAG="v${NEXT_VERSION}"
+          done
+
+          VERSION_CODE=$((NEXT_MAJOR * 1000 + NEXT_MINOR + ${{ github.run_number }}))
+
+          echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${NEXT_TAG} (versionCode=${VERSION_CODE})"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace \
+            -PappVersionName="${{ steps.version.outputs.version }}" \
+            -PappVersionCode="${{ steps.version.outputs.code }}"
+
+      - name: Rename APK for release
+        shell: bash
+        run: |
+          SRC_APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)
+          mkdir -p release-apk
+          cp "$SRC_APK" "release-apk/AABrowser-MBUX-${{ steps.version.outputs.tag }}.apk"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AABrowser-MBUX-${{ steps.version.outputs.tag }}
+          path: release-apk/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: AABrowser MBUX ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          make_latest: "true"
+          files: release-apk/*.apk

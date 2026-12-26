@@ -514,38 +514,37 @@ export function App() {
             if (prefs.lastUrl) navigateTo(prefs.lastUrl);
           }}
           onPhotoOnlyToggle={() => setPhotoOnly((prev) => !prev)}
-          onOpenExternal={openExternalUrl}
         />
       ) : (
         <div className="flex h-full w-full flex-col bg-[var(--m3-surface)]">
           {/* Compact Top Bar when browsing */}
           {!prefs.fullscreenMode && (
-            <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-[var(--m3-outline-variant)]/40 bg-[var(--m3-surface-container-low)] px-2.5 sm:px-4">
+            <header className="relative flex h-16 shrink-0 items-center gap-2 border-b border-[var(--m3-outline-variant)]/40 bg-[var(--m3-surface-container-low)] px-3 sm:px-4">
               <button
                 type="button"
                 onClick={goBack}
                 disabled={!canGoBack}
                 aria-label="Back"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)] disabled:opacity-35"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)] disabled:opacity-35"
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={20} />
               </button>
               <button
                 type="button"
                 onClick={goForward}
                 disabled={!canGoForward}
                 aria-label="Forward"
-                className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)] disabled:opacity-35 sm:flex"
+                className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)] disabled:opacity-35 sm:flex"
               >
-                <ArrowRight size={18} />
+                <ArrowRight size={20} />
               </button>
               <button
                 type="button"
                 onClick={reloadActiveTab}
                 aria-label="Reload"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] transition-colors hover:bg-[var(--m3-surface-container-highest)]"
               >
-                <RotateCw size={17} />
+                <RotateCw size={19} />
               </button>
 
               <button

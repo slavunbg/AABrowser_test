@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AABrowser</string>
+    <string name="search_hint">Address or search</string>
+    <string name="quick_links">Quick Links</string>
+    <string name="empty_slot">Empty Slot</string>
+    <string name="empty_slot_subtitle">Tap to assign a bookmark</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="tabs">Tabs</string>
+    <string name="settings">Settings</string>
+    <string name="open_on_phone_notice">Opened on your phone (view while parked).</string>
+    <string name="no_handler_toast">No app found to handle this link.</string>
+    <string name="popup_blocked_toast">Popup blocked.</string>
+</resources>

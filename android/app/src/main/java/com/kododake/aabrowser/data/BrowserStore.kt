@@ -78,7 +78,8 @@ class BrowserStore(context: Context) {
             val result = mutableListOf<TabSessionEntry>()
             for (i in 0 until array.length().coerceAtMost(AppConstants.MAX_OPEN_TABS)) {
                 val obj = array.optJSONObject(i) ?: continue
-                val id = obj.optString("id").ifBlank { continue }
+                val id = obj.optString("id").trim()
+                if (id.isBlank()) continue
                 val url = obj.optString("url").trim()
                 if (!UrlHelper.isHttpOrHttps(url)) continue
                 val title = obj.optString("title").ifBlank { UrlHelper.displayTitleForUrl(url) }

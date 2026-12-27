@@ -596,7 +596,7 @@ export function App() {
               key={`${activeTab.id}_${activeTab.iframeKey}`}
               src={activeTab.url}
               title={activeTab.title}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
               referrerPolicy="no-referrer-when-downgrade"
               onLoad={() => {
                 setTabsState((prev) => ({

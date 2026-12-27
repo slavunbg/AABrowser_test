@@ -3,6 +3,7 @@ package com.kododake.aabrowser
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -106,7 +107,7 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val url = intent.dataString
         if (UrlHelper.isHttpOrHttps(url)) {
-            openUrlInTab(url!!, createNewTab = true)
+            openUrlInTab(url!!, createNewTab = false)
         }
     }
 
@@ -383,11 +384,11 @@ class MainActivity : AppCompatActivity() {
 
         val launchUrl = launchIntent?.dataString?.takeIf { UrlHelper.isHttpOrHttps(it) }
         if (launchUrl != null) {
-            val existing = tabs.firstOrNull { it.requestedUrl == launchUrl }
-            if (existing != null) {
-                activateTab(existing.id)
+            val active = getActiveTab() ?: tabs.firstOrNull()
+            if (active != null && active.requestedUrl == launchUrl) {
+                activateTab(active.id)
             } else {
-                openUrlInTab(launchUrl, createNewTab = tabs.isNotEmpty())
+                openUrlInTab(launchUrl, createNewTab = false)
             }
             return
         }
@@ -448,12 +449,13 @@ class MainActivity : AppCompatActivity() {
         val target = tabs.firstOrNull { it.id == tabId } ?: return
         activeTabId = target.id
 
-        // Disable offscreenPreRaster on all inactive tabs to reduce memory usage in the car
+        // Disable offscreenPreRaster and pause media on all inactive tabs
         tabs.forEach { tab ->
             if (tab.id != target.id) {
-                tab.webView?.apply {
-                    settings.offscreenPreRaster = false
-                    visibility = View.GONE
+                tab.webView?.let { wv ->
+                    pauseWebViewMedia(wv)
+                    wv.settings.offscreenPreRaster = false
+                    wv.visibility = View.GONE
                 }
             }
         }
@@ -478,6 +480,7 @@ class MainActivity : AppCompatActivity() {
 
         val wv = ensureWebView(target)
         wv.visibility = View.VISIBLE
+        wv.onResume()
         wv.settings.offscreenPreRaster = true
         wv.settings.textZoom = scalePercent
 
@@ -503,10 +506,11 @@ class MainActivity : AppCompatActivity() {
         tab.requestedUrl = null
         tab.title = "New Tab"
         tab.isError = false
-        tab.webView?.apply {
-            settings.offscreenPreRaster = false
-            stopLoading()
-            visibility = View.GONE
+        tab.webView?.let { wv ->
+            pauseWebViewMedia(wv)
+            wv.settings.offscreenPreRaster = false
+            wv.stopLoading()
+            wv.visibility = View.GONE
         }
         if (tab.id == activeTabId) {
             progressBar.visibility = View.GONE
@@ -537,6 +541,7 @@ class MainActivity : AppCompatActivity() {
             settings.textZoom = scalePercent
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.mediaPlaybackRequiresUserGesture = true
             settings.offscreenPreRaster = (tab.id == activeTabId)
             applyUserAgent(this, desktopMode)
             tab.appliedDesktopMode = desktopMode
@@ -658,7 +663,7 @@ class MainActivity : AppCompatActivity() {
                     resultMsg: Message?
                 ): Boolean {
                     // Block popups that were not initiated by a direct user tap.
-                    if (!isUserGesture) {
+                    if (!isUserGesture || resultMsg == null) {
                         Toast.makeText(
                             this@MainActivity,
                             R.string.popup_blocked_toast,
@@ -666,7 +671,55 @@ class MainActivity : AppCompatActivity() {
                         ).show()
                         return false
                     }
-                    return false
+
+                    // Route user-clicked target="_blank" / window.open links into the active tab only.
+                    val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                    var handled = false
+                    fun routeAndDispose(temp: WebView?, targetUrl: String?) {
+                        if (handled || targetUrl.isNullOrBlank() || targetUrl == "about:blank") return
+                        handled = true
+                        if (UrlHelper.isSpecialScheme(targetUrl)) {
+                            UrlHelper.handleSpecialScheme(this@MainActivity, targetUrl)
+                        } else if (UrlHelper.isHttpOrHttps(targetUrl)) {
+                            openUrlInTab(targetUrl, createNewTab = false)
+                        }
+                        temp?.post {
+                            temp.stopLoading()
+                            temp.destroy()
+                        }
+                    }
+
+                    val tempWebView = WebView(this@MainActivity).apply {
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                v: WebView?,
+                                req: WebResourceRequest?
+                            ): Boolean {
+                                val nextUrl = req?.url?.toString()
+                                if (nextUrl == "about:blank") return false
+                                routeAndDispose(v, nextUrl)
+                                return true
+                            }
+
+                            override fun onPageStarted(
+                                v: WebView?,
+                                url: String?,
+                                favicon: Bitmap?
+                            ) {
+                                routeAndDispose(v, url)
+                            }
+                        }
+                    }
+                    tempWebView.postDelayed({
+                        if (!handled) {
+                            handled = true
+                            tempWebView.stopLoading()
+                            tempWebView.destroy()
+                        }
+                    }, 4000L)
+                    transport.webView = tempWebView
+                    resultMsg.sendToTarget()
+                    return true
                 }
             }
         }
@@ -674,6 +727,17 @@ class MainActivity : AppCompatActivity() {
         tab.webView = wv
         webViewContainer.addView(wv)
         return wv
+    }
+
+    private fun pauseWebViewMedia(wv: WebView) {
+        try {
+            wv.evaluateJavascript(
+                "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});",
+                null
+            )
+            wv.onPause()
+        } catch (_: Exception) {
+        }
     }
 
     private fun applyUserAgent(wv: WebView, desktop: Boolean) {

@@ -34,41 +34,28 @@ import com.kododake.aabrowser.web.configureWebView
  */
 object BrowserTabFactory {
 
-    fun createTab(
+    fun createContent(
         context: Context,
-        tabId: Long,
-        initialUrl: String?,
-        initialTitle: String,
-        activate: Boolean,
-        createBrowserCallbacks: (BrowserTab) -> BrowserCallbacks,
+        tab: BrowserTab,
+        callbacks: BrowserCallbacks,
         onRequestSpeechMicrophone: (tabId: Long, pageUrl: String?) -> Unit,
         onSanitizeJsExternalUrl: (sourceWebView: android.webkit.WebView, rawUrl: String?) -> Uri?,
         onOpenUriExternally: (Uri) -> Unit,
         onShowMenuButtonTemporarily: () -> Unit
-    ): BrowserTab {
+    ): TabWebHost.Content {
         val tabView = android.webkit.WebView(context).apply {
             layoutParams = FrameLayout.LayoutParams(-1, -1)
             overScrollMode = View.OVER_SCROLL_NEVER
             visibility = View.GONE
         }
 
-        lateinit var tab: BrowserTab
         val speechBridge = SpeechRecognitionBridge(tabView) { pageUrl ->
             onRequestSpeechMicrophone(tab.id, pageUrl)
         }
 
-        tab = BrowserTab(
-            id = tabId,
-            webView = tabView,
-            speechBridge = speechBridge,
-            currentUrl = initialUrl.orEmpty(),
-            currentTitle = initialTitle,
-            isActive = activate
-        )
-
         configureWebView(
             tabView,
-            createBrowserCallbacks(tab),
+            callbacks,
             BrowserPreferences.shouldUseDesktopMode(context),
             BrowserPreferences.getUserAgentProfile(context),
             BrowserPreferences.isDrmL3EnforcerEnabled(context)
@@ -82,7 +69,7 @@ object BrowserTabFactory {
         }
         tabView.onPause()
 
-        return tab
+        return TabWebHost.Content(tabView, speechBridge)
     }
 
     private fun setupWebMessageListener(webView: android.webkit.WebView, speechBridge: SpeechRecognitionBridge) {

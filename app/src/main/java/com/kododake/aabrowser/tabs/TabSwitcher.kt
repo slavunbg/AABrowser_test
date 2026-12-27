@@ -18,8 +18,12 @@
 package com.kododake.aabrowser.tabs
 
 import android.view.View
+import android.webkit.WebView
+import com.kododake.aabrowser.data.BrowserPreferences
 import com.kododake.aabrowser.databinding.ActivityMainBinding
+import com.kododake.aabrowser.web.UserAgentManager
 import com.kododake.aabrowser.web.WebViewNavigationHelper
+import com.kododake.aabrowser.web.updateUserAgentProfile
 
 object TabSwitcher {
 
@@ -39,7 +43,10 @@ object TabSwitcher {
             val prevIndex = browserTabs.indexOfFirst { it.id == prevActiveId }
             if (prevIndex >= 0) {
                 val prevTab = browserTabs[prevIndex]
-                prevTab.webView.onPause()
+                prevTab.webViewOrNull?.let { webView ->
+                    webView.onPause()
+                    webView.settings.offscreenPreRaster = false
+                }
                 browserTabs[prevIndex] = prevTab.copy(isActive = false)
             }
         }
@@ -57,15 +64,17 @@ object TabSwitcher {
         val activeTabInstance = browserTabs.firstOrNull { it.id == selectedTab.id } ?: selectedTab
 
         browserTabs.forEach { tab ->
+            val webView = tab.webViewOrNull ?: return@forEach
             val isVisible = (tab.id == activeTabInstance.id)
-            tab.webView.visibility = if (isVisible) View.VISIBLE else View.GONE
+            webView.visibility = if (isVisible) View.VISIBLE else View.GONE
             if (isVisible) {
-                tab.webView.bringToFront()
-                tab.webView.requestFocus()
-                tab.webView.invalidate()
+                webView.settings.offscreenPreRaster = true
+                webView.bringToFront()
+                webView.requestFocus()
+                webView.invalidate()
+                webView.onResume()
             }
         }
-        activeTabInstance.webView.onResume()
 
         if (activeTabInstance.currentUrl.isBlank()) {
             callbacks.onShowStartPage()
@@ -77,10 +86,21 @@ object TabSwitcher {
                     activeTabInstance.currentUrl,
                     replaceCurrentEntry = true
                 )
+            } else {
+                applyPendingBrowserIdentity(activeTabInstance.webView)
             }
         }
 
         callbacks.updateNavigationButtons()
         callbacks.onTabChanged(activeTabInstance)
+    }
+
+    /** Desktop mode or user agent may have changed while this tab was in the background. */
+    private fun applyPendingBrowserIdentity(webView: WebView) {
+        val profile = BrowserPreferences.getUserAgentProfile(webView.context)
+        val desktop = BrowserPreferences.shouldUseDesktopMode(webView.context)
+        if (!UserAgentManager.isBrowserIdentityApplied(webView, profile, desktop)) {
+            webView.updateUserAgentProfile(profile, desktop)
+        }
     }
 }

@@ -50,11 +50,13 @@ object UserAgentManager {
 
     fun isBrowserIdentityApplied(webView: WebView, profile: UserAgentProfile, desktop: Boolean): Boolean {
         return webView.getTag(R.id.webview_user_agent_profile_tag) == profile.storageKey &&
+            webView.getTag(R.id.webview_desktop_mode_tag) == desktop &&
             webView.settings.userAgentString == buildUserAgent(webView.context, profile, desktop)
     }
 
     fun applyBrowserIdentity(webView: WebView, profile: UserAgentProfile, desktop: Boolean) {
         webView.setTag(R.id.webview_user_agent_profile_tag, profile.storageKey)
+        webView.setTag(R.id.webview_desktop_mode_tag, desktop)
         webView.settings.userAgentString = buildUserAgent(webView.context, profile, desktop)
         webView.settings.useWideViewPort = desktop
         webView.settings.loadWithOverviewMode = desktop

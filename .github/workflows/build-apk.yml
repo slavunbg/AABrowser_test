@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+    branches: ["fix/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: sh ./gradlew testDebugUnitTest --stacktrace
+
+      # With the KEYSTORE_* secrets every APK has the same signature and installs over the last one.
+      # Without them a one-time key is used, and the old app must be removed first.
+      - name: Prepare signing key
+        id: key
+        env:
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.KEY_ALIAS }}
+          ALIAS_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/release.keystore"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          else
+            STORE_PASSWORD="$(openssl rand -hex 16)"; ALIAS_PASSWORD="$STORE_PASSWORD"; ALIAS=temporary
+            keytool -genkeypair -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" -keypass "$ALIAS_PASSWORD" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Temporary"
+            echo "::warning::No KEYSTORE_BASE64 secret: this APK has a one-time signature."
+            echo "suffix=-temporary-key" >> "$GITHUB_OUTPUT"
+          fi
+          echo "::add-mask::$STORE_PASSWORD"
+          echo "::add-mask::$ALIAS_PASSWORD"
+          {
+            echo "RELEASE_STORE_FILE=$KEYSTORE"
+            echo "RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$ALIAS_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: sh ./gradlew assembleRelease --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AABrowser${{ steps.key.outputs.suffix }}
+          path: app/build/renamedApks/release/*.apk
+          if-no-files-found: error
+          retention-days: 30

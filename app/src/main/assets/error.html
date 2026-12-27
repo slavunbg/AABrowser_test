@@ -42,11 +42,11 @@
       return params.get(name) || '';
     }
 
-    const failed = decodeURIComponent(getParam('failedUrl') || '')
+    const failed = getParam('failedUrl') || ''
     const httpStatus = getParam('httpStatus') || ''
     const code = getParam('code') || httpStatus || ''
-    const message = decodeURIComponent(getParam('message') || '')
-    const notice = decodeURIComponent(getParam('notice') || '')
+    const message = getParam('message') || ''
+    const notice = getParam('notice') || ''
 
     if (notice) {
       const box = document.createElement('div')

@@ -43,5 +43,5 @@ data class BrowserCallbacks(
     val onPermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
     val onGeolocationPermissionRequest: (String?, android.webkit.GeolocationPermissions.Callback?) -> Unit = { _, callback -> callback?.invoke(null, false, false) },
     val onCreateNewWindow: () -> android.webkit.WebView? = { null },
-    val onRenderProcessGone: (Boolean) -> Unit = {}
+    val onRenderProcessGone: (android.webkit.WebView) -> Unit = {}
 )

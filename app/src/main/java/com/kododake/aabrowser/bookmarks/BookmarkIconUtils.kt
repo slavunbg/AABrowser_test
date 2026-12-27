@@ -42,7 +42,7 @@ object BookmarkIconUtils {
     }
 
     fun resolveCachedSiteIcon(context: Context, url: String?, onPrefetched: ((Bitmap?) -> Unit)? = null): Bitmap? {
-        val cached = SiteIconCache.getCachedIcon(context, url)
+        val cached = SiteIconCache.getCachedIcon(url)
         if (cached == null && !url.isNullOrBlank()) {
             prefetchSiteIcon(context, url, onPrefetched)
         }

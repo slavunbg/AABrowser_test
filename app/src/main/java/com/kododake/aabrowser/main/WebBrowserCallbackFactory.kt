@@ -123,7 +123,7 @@ class WebBrowserCallbackFactory(
                     if (!provider.permissionManager.hasLocalNetworkPermission()) {
                         provider.permissionManager.requestLocalNetworkPermission(REQUEST_CODE_ACCESS_LOCAL_NETWORK) { granted, permanentlyDenied ->
                             if (granted) {
-                                tab.webView.loadUrl(failedUrl)
+                                tab.webViewOrNull?.loadUrl(failedUrl)
                             } else {
                                 onDenied(permanentlyDenied)
                             }
@@ -171,15 +171,9 @@ class WebBrowserCallbackFactory(
                     null
                 }
             },
-            onRenderProcessGone = { didCrash ->
-                activity.runOnUiThread {
-                    Toast.makeText(
-                        activity,
-                        activity.getString(R.string.error_generic_message),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    provider.tabManager.closeTab(tab.id) {}
-                }
+            onRenderProcessGone = { goneWebView ->
+                if (tab.id == provider.tabManager.activeTabId) provider.uiManager.exitFullscreen()
+                provider.tabManager.onRenderProcessGone(tab.id, goneWebView)
             }
         )
     }

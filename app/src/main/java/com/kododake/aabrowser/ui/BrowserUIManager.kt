@@ -75,7 +75,7 @@ class BrowserUIManager(
             onPrepareEnter = {
                 if (binding.menuOverlay.isVisible) hideMenuOverlay()
                 menuHelper.hideFab()
-                tabManager.activeTab?.webView?.visibility = View.INVISIBLE
+                tabManager.activeTab?.webViewOrNull?.visibility = View.INVISIBLE
             }
         )
     }
@@ -85,7 +85,7 @@ class BrowserUIManager(
             fromWebChrome = fromWebChrome,
             onRestoreView = {
                 val webViewVisibility = if (startPageManager.isShowingStartPage) View.INVISIBLE else View.VISIBLE
-                tabManager.activeTab?.webView?.visibility = webViewVisibility
+                tabManager.activeTab?.webViewOrNull?.visibility = webViewVisibility
                 applyQuickActionButtonPreferences()
                 callbacks.showMenuButtonTemporarily()
             }
@@ -224,7 +224,7 @@ class BrowserUIManager(
 
     fun sanitizeJsExternalUrl(sourceWebView: android.webkit.WebView, rawUrl: String?): Uri? {
         val currentPage = sourceWebView.url ?: return null
-        if (!currentPage.startsWith("file:///android_asset/error.html")) return null
+        if (!com.kododake.aabrowser.web.ErrorPage.isErrorPage(currentPage)) return null
         val candidate = rawUrl?.trim().takeUnless { it.isNullOrBlank() } ?: return null
         val parsed = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
         val scheme = parsed.scheme?.lowercase() ?: return null

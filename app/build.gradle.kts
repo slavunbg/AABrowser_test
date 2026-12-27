@@ -19,8 +19,8 @@ android {
         applicationId = "com.kododake.aabrowser"
         minSdk = 35
         targetSdk = 37
-        versionCode = 11
-        versionName = "3.5"
+        versionCode = 12
+        versionName = "3.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -129,7 +129,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.okhttp)
-    implementation(libs.kotlinx.serialization.json)
     implementation(libs.google.oss.licenses)
     implementation("com.github.woheller69:FreeDroidWarn:V1.+")
 

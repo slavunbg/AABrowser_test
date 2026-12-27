@@ -27,7 +27,6 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewFeature
@@ -43,16 +42,17 @@ class BrowserWebViewClient(
         if (CleartextNavigationHandler.handleCleartextIfNeeded(view, uri, callbacks, onPageStart = false)) {
             return true
         }
-        return handleUri(uri)
-    }
-
-    private fun handleUri(uri: Uri?): Boolean {
-        if (uri == null) return false
-        val scheme = uri.scheme?.lowercase()
-        if (scheme == null || scheme in setOf("http", "https", "about", "file", "data", "javascript")) {
-            return false
+        return when (ExternalLinkHandler.targetFor(uri?.scheme)) {
+            ExternalLinkHandler.Target.WEB_VIEW -> false
+            ExternalLinkHandler.Target.BLOCKED -> true
+            ExternalLinkHandler.Target.OTHER_APP -> {
+                // A page may not start other apps by itself, only after a tap.
+                if (request.hasGesture() || (request.isForMainFrame && request.isRedirect)) {
+                    ExternalLinkHandler.open(view, uri)
+                }
+                true
+            }
         }
-        return true
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -80,7 +80,7 @@ class BrowserWebViewClient(
             }
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) {
-            url?.let(callbacks.onUrlChange)
+            url?.let { callbacks.onUrlChange(ErrorPage.failedUrl(it) ?: it) }
         }
     }
 
@@ -96,13 +96,12 @@ class BrowserWebViewClient(
             val now = System.currentTimeMillis()
             val onDenied: (Boolean) -> Unit = { permanentlyDenied ->
                 if (request.isForMainFrame) {
-                    val noticeParam = if (permanentlyDenied) {
-                        val hint = view.context.getString(com.kododake.aabrowser.R.string.local_network_permission_permanently_denied_hint)
-                        "&notice=${Uri.encode(hint)}"
+                    val notice = if (permanentlyDenied) {
+                        view.context.getString(com.kododake.aabrowser.R.string.local_network_permission_permanently_denied_hint)
                     } else {
-                        ""
+                        null
                     }
-                    val assetUrl = "file:///android_asset/error.html?failedUrl=${Uri.encode(failed)}&code=$code&message=${Uri.encode(message)}$noticeParam"
+                    val assetUrl = ErrorPage.build(failed, code, message, notice)
                     try {
                         view.loadUrl(assetUrl)
                     } catch (_: Exception) {
@@ -136,7 +135,7 @@ class BrowserWebViewClient(
             }
 
             if (shouldShowErrorPage) {
-                val assetUrl = "file:///android_asset/error.html?failedUrl=${Uri.encode(failed)}&code=$code&message=${Uri.encode(message)}"
+                val assetUrl = ErrorPage.build(failed, code, message)
                 try {
                     view.loadUrl(assetUrl)
                 } catch (_: Exception) {
@@ -148,22 +147,8 @@ class BrowserWebViewClient(
         callbacks.onError(error.errorCode, error.description?.toString())
     }
 
-    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-        if (request.isForMainFrame) {
-            val code = errorResponse.statusCode
-            if (code in 400..599 && code != 429) {
-                val failed = request.url?.toString().orEmpty()
-                val message = errorResponse.reasonPhrase.orEmpty()
-                val assetUrl = "file:///android_asset/error.html?failedUrl=${Uri.encode(failed)}&code=$code&message=${Uri.encode(message)}"
-                try {
-                    view.loadUrl(assetUrl)
-                } catch (_: Exception) {
-                    callbacks.onError(code, message)
-                }
-                return
-            }
-        }
-    }
+    // onReceivedHttpError is not overridden on purpose: with 403, 404 and the like the site's own
+    // page must stay, because it can hold a sign-in form or a "checking your browser" step.
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         val activity = view.context as? Activity
@@ -184,10 +169,9 @@ class BrowserWebViewClient(
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        val parent = view.parent as? ViewGroup
-        parent?.removeView(view)
+        callbacks.onRenderProcessGone(view)
+        (view.parent as? ViewGroup)?.removeView(view)
         view.destroy()
-        callbacks.onRenderProcessGone(detail.didCrash())
         return true
     }
 }

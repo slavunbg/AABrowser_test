@@ -23,17 +23,21 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.LruCache
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 
 object SiteIconCache {
     private const val ICON_DIR = "site-icons-v2"
+    private const val RETRY_AFTER_FAILURE_MS = 30 * 60 * 1000L
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -44,7 +48,8 @@ object SiteIconCache {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inFlightCallbacks = Collections.synchronizedMap(mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>())
-    private val diskExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val failedAtMs = ConcurrentHashMap<String, Long>()
+    private val executor = Executors.newFixedThreadPool(2)
 
     private val memoryCache: LruCache<String, Bitmap> by lazy {
         val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
@@ -56,35 +61,17 @@ object SiteIconCache {
         }
     }
 
-    fun getCachedIcon(context: Context, url: String?): Bitmap? {
-        val hostKey = hostKey(url) ?: return null
-        val memBitmap = memoryCache.get(hostKey)
-        if (memBitmap != null) return memBitmap
+    /** Memory only, so it is safe on the main thread. [prefetchIconIfNeeded] looks on disk and online. */
+    fun getCachedIcon(url: String?): Bitmap? = hostKey(url)?.let(memoryCache::get)
 
-        val file = iconFile(context, url) ?: return null
-        if (!file.exists()) return null
-        val diskBitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-        if (diskBitmap != null) {
-            memoryCache.put(hostKey, diskBitmap)
-        }
-        return diskBitmap
-    }
-
-    fun cacheIcon(context: Context, pageUrl: String?, bitmap: Bitmap?, overwriteExisting: Boolean = false) {
+    fun cacheIcon(context: Context, pageUrl: String?, bitmap: Bitmap?) {
         if (bitmap == null) return
         val hostKey = hostKey(pageUrl) ?: return
-        if (!overwriteExisting && memoryCache.get(hostKey) != null) return
+        if (memoryCache.get(hostKey) != null) return
         val file = iconFile(context, pageUrl) ?: return
-        if (!overwriteExisting && file.exists()) return
         memoryCache.put(hostKey, bitmap)
-        diskExecutor.execute {
-            runCatching {
-                file.parentFile?.mkdirs()
-                FileOutputStream(file).use { output ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-                }
-            }
-        }
+        failedAtMs.remove(hostKey)
+        executor.execute { if (!file.exists()) writeIcon(file, bitmap) }
     }
 
     fun prefetchIconIfNeeded(
@@ -92,81 +79,68 @@ object SiteIconCache {
         pageUrl: String?,
         onComplete: (Bitmap?) -> Unit = {}
     ) {
-        val cached = getCachedIcon(context, pageUrl)
-        if (cached != null) {
+        val hostKey = hostKey(pageUrl)
+        val file = iconFile(context, pageUrl)
+        val cached = getCachedIcon(pageUrl)
+        if (hostKey == null || file == null || cached != null || hasFailedRecently(hostKey)) {
             onComplete(cached)
             return
         }
 
-        val hostKey = hostKey(pageUrl) ?: run {
-            onComplete(null)
-            return
-        }
-
-        var isFirstRequest = false
-        val listToNotify = synchronized(inFlightCallbacks) {
-            val list = inFlightCallbacks[hostKey]
-            if (list == null) {
-                isFirstRequest = true
-                val newList = mutableListOf(onComplete)
-                inFlightCallbacks[hostKey] = newList
-                newList
-            } else {
-                list.add(onComplete)
-                null
+        synchronized(inFlightCallbacks) {
+            val waiting = inFlightCallbacks[hostKey]
+            if (waiting != null) {
+                waiting.add(onComplete)
+                return
             }
+            inFlightCallbacks[hostKey] = mutableListOf(onComplete)
         }
 
-        if (!isFirstRequest) return
-
-        Thread {
-            val host = extractHost(pageUrl)
-            val bitmap = host?.let { fetchIconForHost(it) }
-
+        executor.execute {
+            val bitmap = readIcon(file) ?: fetchIcon(pageUrl)?.also { writeIcon(file, it) }
             if (bitmap != null) {
-                cacheIcon(context, pageUrl, bitmap, overwriteExisting = true)
+                memoryCache.put(hostKey, bitmap)
+            } else {
+                failedAtMs[hostKey] = SystemClock.elapsedRealtime()
             }
-
-            val pending = synchronized(inFlightCallbacks) {
-                inFlightCallbacks.remove(hostKey)
-            }
-
-            if (pending != null) {
-                mainHandler.post {
-                    pending.forEach { callback ->
-                        callback(bitmap)
-                    }
-                }
-            }
-        }.start()
+            val waiting = synchronized(inFlightCallbacks) { inFlightCallbacks.remove(hostKey) }.orEmpty()
+            mainHandler.post { waiting.forEach { callback -> callback(bitmap) } }
+        }
     }
 
-    private fun fetchIconForHost(host: String): Bitmap? {
-        val urlsToTry = listOf(
-            "https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://$host&size=128",
-            "https://www.google.com/s2/favicons?domain=$host&sz=128",
-            "https://icons.duckduckgo.com/ip3/$host.ico",
-            "https://$host/favicon.ico"
-        )
-        for (iconUrl in urlsToTry) {
-            val bmp = runCatching {
-                val request = Request.Builder()
-                    .url(iconUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body
-                    body.byteStream().use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                }
-            }.getOrNull()
-            if (bmp != null && bmp.width > 1 && bmp.height > 1) {
-                return bmp
-            }
+    private fun hasFailedRecently(hostKey: String): Boolean {
+        val failedAt = failedAtMs[hostKey] ?: return false
+        return SystemClock.elapsedRealtime() - failedAt < RETRY_AFTER_FAILURE_MS
+    }
+
+    private fun readIcon(file: File): Bitmap? =
+        if (file.exists()) runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() else null
+
+    private fun writeIcon(file: File, bitmap: Bitmap) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            FileOutputStream(file).use { output -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, output) }
         }
-        return null
+    }
+
+    /** Asks only the site itself, so no third party learns which sites are used. */
+    private fun fetchIcon(pageUrl: String?): Bitmap? = iconUrls(pageUrl).firstNotNullOfOrNull { iconUrl ->
+        runCatching {
+            val request = Request.Builder()
+                .url(iconUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                response.body.byteStream().use { stream -> BitmapFactory.decodeStream(stream) }
+            }
+        }.getOrNull()?.takeIf { it.width > 1 && it.height > 1 }
+    }
+
+    private fun iconUrls(pageUrl: String?): List<String> {
+        val host = extractHost(pageUrl) ?: return emptyList()
+        return listOf("https://www.$host/favicon.ico", "https://$host/favicon.ico")
+            .let { if (host.count { char -> char == '.' } == 1) it else it.reversed() }
     }
 
     private fun iconFile(context: Context, url: String?): File? {

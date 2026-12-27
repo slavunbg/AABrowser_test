@@ -42,7 +42,7 @@ object SettingsCallbacksFactory {
             onDrmL3EnforcerChanged = {
                 val enabled = BrowserPreferences.isDrmL3EnforcerEnabled(activity)
                 tabManager.browserTabs.forEach { tab ->
-                    tab.webView.updateDrmL3Enforcer(enabled)
+                    tab.webViewOrNull?.updateDrmL3Enforcer(enabled, reload = tab.id == tabManager.activeTabId)
                 }
             },
             onUserAgentChanged = {

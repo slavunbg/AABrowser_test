@@ -145,8 +145,8 @@ I care about the app's growth, but I care about your privacy even more. This app
 > [!IMPORTANT]
 > **I have ZERO interest in your browsing habits.**
 > - 🚫 **No URL Tracking:** I don't (and physically can't) see which websites you visit, what you search, or what you type.
-> - 🕵️ **Self-Hosted Analytics:** I use a private **Umami** instance. No IP track, No Google, No Meta, no Big Tech trackers.
-> - 🆔 **Anonymous Data:** I only see **"The app was opened"** and **This App Versions**. I use a random, anonymous UUID that isn't tied to your device ID or personal info.
+> - 📴 **No Analytics:** This fork sends no usage data at all.
+> - 🖼️ **Site Icons:** Icons are fetched only from the site itself, never through a third-party service.
 
 ---
 

@@ -17,10 +17,13 @@
 
 package com.kododake.aabrowser.tabs
 
+import android.os.SystemClock
 import android.view.View
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
 import com.kododake.aabrowser.R
 import com.kododake.aabrowser.bookmarks.BookmarkIconUtils
 import com.kododake.aabrowser.bookmarks.BookmarkManager
@@ -28,9 +31,10 @@ import com.kododake.aabrowser.data.BrowserPreferences
 import com.kododake.aabrowser.databinding.ActivityMainBinding
 import com.kododake.aabrowser.model.UserAgentProfile
 import com.kododake.aabrowser.ui.compose.screens.tabs.TabItemUi
+import com.kododake.aabrowser.web.ErrorPage
 import com.kododake.aabrowser.web.UserAgentManager
+import com.kododake.aabrowser.web.WebViewNavigationHelper
 import com.kododake.aabrowser.web.releaseCompletely
-import com.kododake.aabrowser.web.updateDesktopMode
 import com.kododake.aabrowser.web.updateUserAgentProfile
 
 class TabManager(
@@ -43,6 +47,9 @@ class TabManager(
     val browserTabs = mutableListOf<BrowserTab>()
     var activeTabId: Long? = null
     private var nextTabId: Long = 1L
+    private var lastCrashedTabId: Long? = null
+    private var lastCrashAtMs: Long = 0L
+    private var isActivePageCrashLooping: Boolean = false
 
     internal val isOpenedFromMenuState = mutableStateOf(false)
     val isOpenedFromMenu: Boolean
@@ -83,8 +90,7 @@ class TabManager(
                 createBrowserTab(url, title, activate)
             },
             switchToTab = ::switchToTab,
-            getTabIdAtIndex = { idx -> browserTabs.getOrNull(idx)?.id },
-            getTabsCount = { browserTabs.size }
+            getTabIdAtIndex = { idx -> browserTabs.getOrNull(idx)?.id }
         )
     }
 
@@ -96,20 +102,16 @@ class TabManager(
             return null
         }
 
-        val tab = BrowserTabFactory.createTab(
-            context = activity,
-            tabId = nextTabId++,
-            initialUrl = initialUrl,
-            initialTitle = initialTitle,
-            activate = activate,
-            createBrowserCallbacks = callbacks::buildBrowserCallbacks,
-            onRequestSpeechMicrophone = callbacks::requestSpeechRecognitionMicrophoneAccess,
-            onSanitizeJsExternalUrl = callbacks::sanitizeJsExternalUrl,
-            onOpenUriExternally = callbacks::openUriExternally,
-            onShowMenuButtonTemporarily = callbacks::showMenuButtonTemporarily
+        lateinit var tab: BrowserTab
+        val host = TabWebHost { createTabContent(tab) }
+        tab = BrowserTab(
+            id = nextTabId++,
+            host = host,
+            currentUrl = initialUrl.orEmpty(),
+            currentTitle = initialTitle,
+            isActive = activate
         )
 
-        binding.webViewContainer.addView(tab.webView)
         browserTabs.add(tab)
 
         if (activate) {
@@ -119,6 +121,33 @@ class TabManager(
             refreshTabs()
         }
         return tab
+    }
+
+    /** Builds the WebView of [tab]. Called by [TabWebHost] the first time the tab is used. */
+    private fun createTabContent(tab: BrowserTab): TabWebHost.Content {
+        val content = BrowserTabFactory.createContent(
+            context = activity,
+            tab = tab,
+            callbacks = callbacks.buildBrowserCallbacks(tab),
+            onRequestSpeechMicrophone = callbacks::requestSpeechRecognitionMicrophoneAccess,
+            onSanitizeJsExternalUrl = callbacks::sanitizeJsExternalUrl,
+            onOpenUriExternally = callbacks::openUriExternally,
+            onShowMenuButtonTemporarily = callbacks::showMenuButtonTemporarily
+        )
+        binding.webViewContainer.addView(content.webView)
+        if (tab.id == activeTabId) {
+            content.webView.visibility = View.VISIBLE
+            content.webView.settings.offscreenPreRaster = true
+            content.webView.onResume()
+        }
+        return content
+    }
+
+    private fun releaseTabContent(tab: BrowserTab) {
+        val content = tab.host.detach() ?: return
+        content.speechBridge.destroy()
+        binding.webViewContainer.removeView(content.webView)
+        content.webView.releaseCompletely()
     }
 
     fun createNewTab(activate: Boolean): BrowserTab? {
@@ -147,9 +176,7 @@ class TabManager(
         val removedTab = browserTabs.removeAt(index)
         onSpeechTabClosed()
 
-        removedTab.speechBridge.destroy()
-        binding.webViewContainer.removeView(removedTab.webView)
-        removedTab.webView.releaseCompletely()
+        releaseTabContent(removedTab)
 
         if (browserTabs.isEmpty()) {
             createNewTab(activate = true)
@@ -271,25 +298,76 @@ class TabManager(
         }
     }
 
-    fun resetActiveTabSession(newUrl: String): BrowserTab? =
-        TabSessionResetter.resetActiveTab(activity, binding, browserTabs, activeTabId, callbacks, newUrl)
+    /**
+     * Gives the active tab a new, isolated WebView, so nothing from the previous page
+     * (scripts, history, background work) leaks into [newUrl].
+     */
+    fun resetActiveTabSession(newUrl: String): BrowserTab? {
+        val index = browserTabs.indexOfFirst { it.id == activeTabId }
+        if (index < 0) return null
+
+        releaseTabContent(browserTabs[index])
+        val freshTab = browserTabs[index].copy(currentUrl = newUrl, currentTitle = "", isActive = true)
+        browserTabs[index] = freshTab
+        freshTab.webView.bringToFront()
+        freshTab.webView.requestFocus()
+        callbacks.onTabChanged(freshTab)
+        return freshTab
+    }
+
+    /**
+     * The renderer behind [goneWebView] died. All tabs normally share one renderer, so this is
+     * called once per WebView. The tab and its address stay; only its WebView is replaced.
+     */
+    fun onRenderProcessGone(tabId: Long, goneWebView: WebView) {
+        val tab = browserTabs.firstOrNull { it.id == tabId } ?: return
+        if (tab.webViewOrNull !== goneWebView) return
+        tab.host.detach()?.speechBridge?.destroy()
+        callbacks.onSpeechTabClosed(tabId)
+        if (tabId != activeTabId) return
+
+        val now = SystemClock.elapsedRealtime()
+        isActivePageCrashLooping = lastCrashedTabId == tabId && now - lastCrashAtMs < CRASH_LOOP_WINDOW_MS
+        lastCrashedTabId = tabId
+        lastCrashAtMs = now
+        binding.webViewContainer.post {
+            // In the background the page is reloaded by onResume instead.
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ensureActiveTabLoaded()
+        }
+    }
+
+    /** Recreates the WebView of the active tab if the system has taken it away. */
+    fun ensureActiveTabLoaded() {
+        val tab = activeTab ?: return
+        if (tab.currentUrl.isBlank() || tab.webViewOrNull != null) return
+        if (isActivePageCrashLooping) {
+            isActivePageCrashLooping = false
+            // Do not reload a page that keeps crashing. "Retry" on the error page still works.
+            tab.webView.loadUrl(ErrorPage.build(tab.currentUrl, null, activity.getString(R.string.error_generic_message)))
+        } else {
+            WebViewNavigationHelper.navigate(tab.webView, tab.currentUrl, replaceCurrentEntry = true)
+        }
+        callbacks.updateNavigationButtons()
+    }
 
     fun destroy() {
-        browserTabs.forEach { tab ->
-            tab.speechBridge.destroy()
-            tab.webView.releaseCompletely()
-        }
+        browserTabs.forEach(::releaseTabContent)
         binding.webViewContainer.removeAllViews()
         browserTabs.clear()
     }
 
-    fun updateDesktopMode(desktop: Boolean, profile: UserAgentProfile) {
-        browserTabs.forEach { tab -> tab.webView.updateDesktopMode(desktop, profile) }
+    /**
+     * Applies the user agent and desktop mode to the active tab only.
+     * Background tabs pick up the change when the user switches to them.
+     */
+    fun updateUserAgentProfile(profile: UserAgentProfile, desktop: Boolean) {
+        val webView = activeTab?.webViewOrNull ?: return
+        if (!UserAgentManager.isBrowserIdentityApplied(webView, profile, desktop)) {
+            webView.updateUserAgentProfile(profile, desktop)
+        }
     }
 
-    fun updateUserAgentProfile(profile: UserAgentProfile, desktop: Boolean) {
-        browserTabs
-            .filterNot { tab -> UserAgentManager.isBrowserIdentityApplied(tab.webView, profile, desktop) }
-            .forEach { tab -> tab.webView.updateUserAgentProfile(profile, desktop) }
+    private companion object {
+        const val CRASH_LOOP_WINDOW_MS = 30_000L
     }
 }

@@ -32,6 +32,7 @@ import com.kododake.aabrowser.databinding.ActivityMainBinding
 import com.kododake.aabrowser.navigation.NavigationManager
 import com.kododake.aabrowser.startpage.StartPageManager
 import com.kododake.aabrowser.tabs.TabManager
+import com.kododake.aabrowser.web.reloadPage
 
 class MainActivitySetup(
     private val activity: Activity,
@@ -113,7 +114,7 @@ class MainActivitySetup(
                 actions.updateNavigationButtons()
             },
             onReload = {
-                actions.getWebView()?.reload()
+                actions.getWebView()?.reloadPage()
                 managers.uiManager.hideMenuOverlay()
             },
             onHome = {

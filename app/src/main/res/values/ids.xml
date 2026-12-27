@@ -19,4 +19,5 @@
     <item name="viewOssLicensesButton" type="id" />
     <item name="buttonQrCopy" type="id" />
     <item name="buttonQrExternalBrowser" type="id" />
+    <item name="webview_desktop_mode_tag" type="id" />
 </resources>

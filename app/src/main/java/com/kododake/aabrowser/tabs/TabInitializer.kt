@@ -33,42 +33,24 @@ object TabInitializer {
         shouldForceSessionRestore: Boolean,
         createTab: (url: String?, title: String, activate: Boolean) -> BrowserTab?,
         switchToTab: (tabId: Long) -> Unit,
-        getTabIdAtIndex: (Int) -> Long?,
-        getTabsCount: () -> Int
+        getTabIdAtIndex: (Int) -> Long?
     ) {
-        val shouldRestoreSavedTabs = shouldForceSessionRestore ||
-            (intentUrl == null && homePageUrl.isNullOrBlank() && restoreTabsOnLaunch)
+        val plan = StartupPlan.create(
+            intentUrl = intentUrl?.let(BrowserPreferences::formatNavigableUrl),
+            homePageUrl = homePageUrl,
+            lastVisitedUrl = lastVisitedUrl,
+            savedTabs = BrowserPreferences.getSavedTabSession(context),
+            savedActiveIndex = BrowserPreferences.getSavedActiveTabIndex(context),
+            restoreTabsOnLaunch = restoreTabsOnLaunch,
+            resumeLastPageOnLaunch = resumeLastPageOnLaunch,
+            isRecreation = shouldForceSessionRestore,
+            maxTabs = BrowserPreferences.MAX_OPEN_TABS
+        )
 
-        val savedTabs = if (shouldRestoreSavedTabs) {
-            BrowserPreferences.getSavedTabSession(context)
-        } else {
-            emptyList()
+        plan.tabs.forEach { entry ->
+            val fallbackTitle = if (entry.url == null) context.getString(R.string.tab_manager_blank_title) else ""
+            createTab(entry.url, entry.title ?: fallbackTitle, false)
         }
-
-        when {
-            intentUrl != null -> {
-                createTab(BrowserPreferences.formatNavigableUrl(intentUrl), "", true)
-            }
-            !homePageUrl.isNullOrBlank() -> {
-                createTab(homePageUrl, "", true)
-            }
-            savedTabs.isNotEmpty() -> {
-                savedTabs.forEach { entry ->
-                    createTab(entry.url, entry.title.orEmpty(), false)
-                }
-                val savedActiveIndex = BrowserPreferences.getSavedActiveTabIndex(context)
-                val targetIndex = savedActiveIndex.coerceIn(0, (getTabsCount() - 1).coerceAtLeast(0))
-                val targetId = getTabIdAtIndex(targetIndex)
-                if (targetId != null) {
-                    switchToTab(targetId)
-                }
-            }
-            resumeLastPageOnLaunch && !lastVisitedUrl.isNullOrBlank() -> {
-                createTab(lastVisitedUrl, "", true)
-            }
-            else -> {
-                createTab(null, context.getString(R.string.tab_manager_blank_title), true)
-            }
-        }
+        getTabIdAtIndex(plan.activeIndex)?.let(switchToTab)
     }
 }

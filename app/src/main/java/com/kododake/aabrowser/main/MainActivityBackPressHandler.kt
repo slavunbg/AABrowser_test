@@ -43,10 +43,12 @@ object MainActivityBackPressHandler {
                     overlayCoordinator.handleBackPressed() -> { /* Handled by coordinator */ }
                     startPageManager.isNavigating -> startPageManager.cancelNavigationLoading()
                     startPageManager.isShowingStartPage && getCurrentUrl().isNotBlank() -> onHideStartPage()
-                    tabManager.activeTab?.webView?.canGoBack() == true -> tabManager.activeTab?.webView?.goBack()
+                    tabManager.activeTab?.webViewOrNull?.canGoBack() == true -> tabManager.activeTab?.webViewOrNull?.goBack()
                     else -> {
                         isEnabled = false
                         activity.onBackPressedDispatcher.onBackPressed()
+                        // Since Android 12 this only moves the app to the background.
+                        isEnabled = true
                     }
                 }
                 onNavigationButtonsUpdateNeeded()

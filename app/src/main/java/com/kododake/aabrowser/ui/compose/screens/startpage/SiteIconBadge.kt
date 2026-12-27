@@ -55,7 +55,7 @@ fun SiteIconBadge(
 ) {
     val context = LocalContext.current
     var bitmap by remember(url) {
-        mutableStateOf<Bitmap?>(SiteIconCache.getCachedIcon(context, url))
+        mutableStateOf<Bitmap?>(SiteIconCache.getCachedIcon(url))
     }
 
     LaunchedEffect(url) {

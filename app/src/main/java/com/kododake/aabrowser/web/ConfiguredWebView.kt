@@ -72,7 +72,7 @@ fun configureWebView(
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            javaScriptCanOpenWindowsAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = false
 
             setSupportMultipleWindows(true)
 
@@ -87,9 +87,8 @@ fun configureWebView(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                offscreenPreRaster = true
-            }
+            // TabManager turns this on for the visible tab only; it costs memory.
+            offscreenPreRaster = false
         }
 
         UserAgentManager.applyBrowserIdentity(this, userAgentProfile, useDesktopMode)
@@ -108,7 +107,7 @@ fun configureWebView(
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
-                callbacks.onTitleChange(title)
+                callbacks.onTitleChange(title.takeUnless { ErrorPage.isErrorPage(view?.url) })
             }
 
             override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
@@ -167,7 +166,8 @@ fun configureWebView(
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                if (resultMsg == null) return false
+                // Pop-ups need a tap from the user.
+                if (!isUserGesture || resultMsg == null) return false
                 val newWebView = callbacks.onCreateNewWindow()
                 if (newWebView != null) {
                     val transport = resultMsg.obj as? WebView.WebViewTransport
@@ -178,11 +178,8 @@ fun configureWebView(
                     }
                 } else {
                     val hitTest = view?.hitTestResult
-                    val extraUrl = hitTest?.extra
-                    if (!extraUrl.isNullOrBlank()) {
-                        view.loadUrl(extraUrl)
-                        return true
-                    }
+                    val linkUrl = hitTest?.extra.takeIf { hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }
+                    if (!linkUrl.isNullOrBlank()) view?.loadUrl(linkUrl)
                 }
                 return false
             }
@@ -201,7 +198,7 @@ fun configureWebView(
                     override fun onNavigationStarted(navigation: Navigation) {}
                     override fun onNavigationCompleted(navigation: Navigation) {
                         val navUrl = navigation.url.takeIf { it.isNotBlank() } ?: navigation.page?.url
-                        navUrl?.let(callbacks.onUrlChange)
+                        navUrl?.let { callbacks.onUrlChange(ErrorPage.failedUrl(it) ?: it) }
                     }
                 }
             )
@@ -209,14 +206,15 @@ fun configureWebView(
     }
 }
 
-fun WebView.updateDesktopMode(enable: Boolean, profile: UserAgentProfile) {
-    UserAgentManager.applyBrowserIdentity(this, profile, enable)
-    reload()
+/** Reloads the page. On the error page it tries the address that failed. */
+fun WebView.reloadPage() {
+    val failedUrl = ErrorPage.failedUrl(url)
+    if (failedUrl != null) loadUrl(failedUrl) else reload()
 }
 
 fun WebView.updateUserAgentProfile(profile: UserAgentProfile, desktop: Boolean) {
     UserAgentManager.applyBrowserIdentity(this, profile, desktop)
-    reload()
+    reloadPage()
 }
 
 fun WebView.releaseCompletely() {
@@ -242,7 +240,7 @@ fun WebView.updateDrmL3Enforcer(enabled: Boolean, reload: Boolean = true) {
         }
     }
     if (reload) {
-        reload()
+        reloadPage()
     }
 }
 

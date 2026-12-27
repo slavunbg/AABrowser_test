@@ -78,8 +78,9 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         ProgressIndicatorController(binding.progressComposeView)
     }
 
-    var webView: WebView? = null
-        private set
+    /** The WebView of the active tab; null while the tab shows only the start page. */
+    val webView: WebView?
+        get() = managers.tabManager.activeTab?.webViewOrNull
 
     override var currentUrl: String = ""
         private set
@@ -116,7 +117,6 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        managers.umamiTracker.trackEvent("app_open")
         setupUi()
         setupBackPressHandling()
 
@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
 
     override fun onResume() {
         super.onResume()
+        managers.tabManager.ensureActiveTabLoaded()
         webView?.onResume()
         managers.themeManager.applyMenuHeaderColors()
         managers.bookmarkManager.refreshBookmarks()
@@ -157,7 +158,6 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         managers.uiManager.exitFullscreen()
         managers.startPageManager.onDestroy()
         managers.tabManager.destroy()
-        webView = null
         super.onDestroy()
     }
 
@@ -165,7 +165,7 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         managers.permissionManager.handleRequestPermissionsResult(requestCode, grantResults) { granted ->
             val speechTab = managers.tabManager.browserTabs.firstOrNull { it.id == managers.permissionManager.pendingSpeechBridgeTabId }
-            speechTab?.speechBridge?.onPermissionResult(granted)
+            speechTab?.speechBridgeOrNull?.onPermissionResult(granted)
         }
     }
 
@@ -182,7 +182,7 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
                 handleQuickActionButtonPressed = ::onQuickActionButtonPressed,
                 showStartPage = ::showStartPage,
                 onDesktopModeChanged = { isChecked ->
-                    managers.tabManager.updateDesktopMode(isChecked, BrowserPreferences.getUserAgentProfile(this))
+                    managers.tabManager.updateUserAgentProfile(BrowserPreferences.getUserAgentProfile(this), isChecked)
                 }
             )
         )
@@ -271,7 +271,6 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         managers.bookmarkManager.updateBookmarkTitleIfBetter(currentUrl, title)
     }
     override fun onTabChanged(tab: BrowserTab) {
-        webView = tab.webView
         currentUrl = tab.currentUrl
         currentPageTitle = tab.currentTitle
         managers.bookmarkManager.updateBookmarkTitleIfBetter(tab.currentUrl, tab.currentTitle)

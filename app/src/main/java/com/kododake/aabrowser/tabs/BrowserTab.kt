@@ -22,9 +22,14 @@ import com.kododake.aabrowser.web.SpeechRecognitionBridge
 
 data class BrowserTab(
     val id: Long,
-    val webView: WebView,
-    val speechBridge: SpeechRecognitionBridge,
+    val host: TabWebHost,
     val currentUrl: String = "",
     val currentTitle: String = "",
     val isActive: Boolean = false
-)
+) {
+    /** Creates the WebView on first access. */
+    val webView: WebView get() = host.getOrCreate().webView
+
+    val webViewOrNull: WebView? get() = host.content?.webView
+    val speechBridgeOrNull: SpeechRecognitionBridge? get() = host.content?.speechBridge
+}
